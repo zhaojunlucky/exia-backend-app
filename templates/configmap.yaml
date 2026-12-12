@@ -1,0 +1,14 @@
+{{- if .Values.config.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "exia-backend-app.configMapName" . }}
+  labels:
+    {{- include "exia-backend-app.labels" . | nindent 4 }}
+  {{- with .Values.config.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  {{- toYaml .Values.config.files | nindent 2 }}
+{{- end }}

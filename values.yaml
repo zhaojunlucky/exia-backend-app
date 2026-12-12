@@ -1,0 +1,261 @@
+# Default values for exia-backend-app.
+# A generic Helm chart for backend services (Go/Golang, Java, FastAPI/Python ...)
+# exposed via Kong Gateway API (Gateway API).
+#
+# Framework examples:
+#   golang (api only):      type: golang,  service.port: 8080, probe /healthz
+#   golang (api + ui):      type: golang,  service.ports: [api 8080, ui 3000]
+#   java / Spring Boot:     type: java,    service.port: 8080, probe /actuator/health
+#   fastapi (pure api):     type: fastapi, service.port: 8000, probe /health
+#   generic / other:        type: generic, service.port: 8080, probe /
+
+# -- Application runtime/framework. Informational; used to document defaults
+# and to drive the probe path examples in this file.
+type: generic
+
+# This will set the replicaset count more information can be found here: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
+replicaCount: 1
+
+# This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
+image:
+  # Leave empty and set per-deployment (e.g. golang, java, fastapi images).
+  repository: ""
+  # This sets the pull policy for images.
+  pullPolicy: IfNotPresent
+  # Overrides the image tag whose default is the chart appVersion.
+  tag: ""
+
+# This is for the secrets for pulling an image from a private repository more information can be found here: https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/
+imagePullSecrets: []
+# This is to override the chart name.
+nameOverride: ""
+fullnameOverride: ""
+
+# This section builds out the service account more information can be found here: https://kubernetes.io/docs/concepts/security/service-accounts/
+serviceAccount:
+  # Specifies whether a service account should be created.
+  create: true
+  # Automatically mount a ServiceAccount's API credentials?
+  automount: true
+  # Annotations to add to the service account.
+  annotations: {}
+  # The name of the service account to use.
+  # If not set and create is true, a name is generated using the fullname template.
+  name: ""
+
+# This is for setting Kubernetes Annotations to a Pod.
+# For more information checkout: https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/
+podAnnotations: {}
+# This is for setting Kubernetes Labels to a Pod.
+# For more information checkout: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/
+podLabels: {}
+
+podSecurityContext: {}
+  # fsGroup: 2000
+
+securityContext: {}
+  # capabilities:
+  #   drop:
+  #   - ALL
+  # readOnlyRootFilesystem: true
+  # runAsNonRoot: true
+  # runAsUser: 1000
+
+# -- Container runtime configuration
+# Override the container entrypoint and arguments (e.g. for Java/FastAPI).
+# command: ["java"]            args: ["-jar", "/app/app.jar"]
+# command: ["uvicorn"]         args: ["main:app", "--host", "0.0.0.0", "--port", "8000"]
+command: []
+args: []
+# workingDir: "/app"
+# -- Environment variables injected into the container.
+env: []
+  # - name: APP_MODE
+  #   value: production
+  # - name: CONFIG_FILE
+  #   valueFrom:
+  #     configMapKeyRef:
+  #       name: my-config
+  #       key: app.yaml
+# -- Pull environment variables from ConfigMap/Secret (runtime config).
+envFrom: []
+  # - configMapRef:
+  #     name: my-config
+  # - secretRef:
+  #     name: my-secret
+
+# -- Runtime config: create a ConfigMap from config files and mount it into the pod.
+config:
+  # ConfigMap enabled.
+  enabled: false
+  # ConfigMap name override (defaults to the app fullname).
+  name: ""
+  # ConfigMap data. Each key becomes a file at mountPath.
+  files: {}
+  # Annotations to add to the ConfigMap.
+  annotations: {}
+  # Mount path for the config volume (default /etc/config).
+  mountPath: "/etc/config"
+  # Mount a single file via subPath (optional). Leave empty to mount the whole dir.
+  subPath: ""
+  # Whether the config volume is read-only.
+  readOnly: true
+
+# This is for setting up a service more information can be found here: https://kubernetes.io/docs/concepts/services-networking/service/
+service:
+  # This sets the service type more information can be found here: https://kubernetes.io/docs/concepts/services-networking/service/#publishing-services-service-types
+  type: ClusterIP
+  # Primary HTTP port. Used when service.ports is empty (single-port apps).
+  port: 80
+  # -- Multi-port support (e.g. golang api+ui, or api + health on separate ports).
+  # Each entry: { name, port, containerPort (defaults to port), protocol (default TCP) }.
+  # When set, service.port above is ignored; HTTPRoute and NOTES use the first entry.
+  ports: []
+  # - name: api
+  #   port: 8080
+  #   containerPort: 8080
+  # - name: ui
+  #   port: 3000
+  #   containerPort: 3000
+  #   protocol: TCP
+
+# -- Create a Kong Gateway for this app
+# Requires Kong Ingress Controller with a GatewayClass matching gatewayClassName
+gateway:
+  # Gateway enabled.
+  enabled: true
+  # Name of the Kong GatewayClass.
+  gatewayClassName: kong-us
+  # Gateway annotations (e.g. Kong proxy service to publish).
+  annotations:
+    konghq.com/publish-service: kong-us/kong-us-gateway-proxy
+  # Listeners. TLS certificates must exist in the same namespace.
+  listeners:
+    - name: https
+      hostname: chart-example.local
+      port: 443
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: chart-example-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+# -- Expose the service via gateway-api HTTPRoute
+# Requires Gateway API resources and suitable controller installed within the cluster
+# (see: https://gateway-api.sigs.k8s.io/guides/)
+httpRoute:
+  # HTTPRoute enabled.
+  enabled: false
+  # HTTPRoute annotations (e.g. Kong-specific settings).
+  annotations:
+    konghq.com/strip-path: "false"
+  # Which Gateways this Route is attached to.
+  # Defaults to the Gateway created by this chart (gateway.enabled).
+  # Set this list to attach to a shared Gateway instead:
+  # parentRefs:
+  #   - name: gateway
+  #     sectionName: https
+  #     namespace: default
+  parentRefs: []
+  # Hostnames matching HTTP header.
+  hostnames:
+  - chart-example.local
+  # List of rules and filters applied. Each rule defaults to routing to this
+  # chart's service; override per rule with `backendRefs`.
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /
+  #   filters:
+  #   - type: RequestHeaderModifier
+  #     requestHeaderModifier:
+  #       set:
+  #       - name: My-Overwrite-Header
+  #         value: this-is-the-only-value
+  #       remove:
+  #       - User-Agent
+  #   backendRefs:
+  #   - name: other-service
+  #     port: 80
+  # - matches:
+  #   - path:
+  #       type: PathPrefix
+  #       value: /echo
+  #     headers:
+  #     - name: version
+  #       value: v2
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+  limits:
+    memory: 128Mi
+  # We usually recommend not to specify default resources and to leave this as a conscious
+  # choice for the user. This also increases chances charts run on environments with little
+  # resources, such as Minikube. If you do want to specify resources, uncomment the following
+  # lines, adjust them as necessary, and remove the curly braces after 'resources:'.
+  # limits:
+  #   cpu: 100m
+  #   memory: 128Mi
+  # requests:
+  #   cpu: 100m
+  #   memory: 128Mi
+
+# This is to setup the liveness and readiness probes more information can be found here: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+# Set path/port per framework. When using service.ports, set port to the api port name.
+livenessProbe:
+  httpGet:
+    path: /
+    port: http
+readinessProbe:
+  httpGet:
+    path: /
+    port: http
+# -- startupProbe (recommended for Java/FastAPI slow-starting apps).
+startupProbe: {}
+  # httpGet:
+  #   path: /health
+  #   port: http
+  # failureThreshold: 30
+  # periodSeconds: 10
+
+# -- Graceful shutdown (recommended for Java/FastAPI to drain in-flight requests).
+terminationGracePeriodSeconds: 30
+# -- Container lifecycle hooks (e.g. preStop for graceful shutdown).
+lifecycle: {}
+  # preStop:
+  #   exec:
+  #     command: ["sh", "-c", "sleep 10"]
+
+# This section is for setting up autoscaling more information can be found here: https://kubernetes.io/docs/concepts/workloads/autoscaling/
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 100
+  targetCPUUtilizationPercentage: 80
+  # targetMemoryUtilizationPercentage: 80
+
+# Additional volumes on the output Deployment definition.
+volumes: []
+  # - name: foo
+  #   secret:
+  #     secretName: mysecret
+  #     optional: false
+
+# Additional volumeMounts on the output Deployment definition.
+volumeMounts: []
+  # - name: foo
+  #   mountPath: "/etc/foo"
+  #   readOnly: true
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}

@@ -1,0 +1,105 @@
+# CI for the exia-backend-app Helm chart.
+# Style follows interview-quiz/.github/workflows/ci.yml; Gateway API validation
+# follows exia-gitops/.github/workflows/validate-yaml.yml.
+#
+# Candidate builds only - runs for pull request changes. The packaged chart is
+# published to Nora as an OCI Helm artifact (oci://nora.exia.app/exia-backend-app-ci)
+# via zhaojunlucky/exia-nora-push-action/helm (GitHub Actions OIDC, no stored
+# credentials), tagged 1.0.{run}-pr.{pr} (semver) - the fixed tag convention
+# exia-artifact-promoter resolves after merge to promote the chart to
+# oci://nora.exia.app/exia-backend-app:1.0.{run}. Nora's github-actions OIDC
+# provider grants `write` to repo:zhaojunlucky/* on pull_request; release
+# builds are owned by exia-artifact-promoter, not by this workflow.
+name: CI
+
+on:
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  # Required to mint the GitHub-issued OIDC token this workflow uses as its
+  # nora identity - no long-lived registry credential is stored anywhere.
+  id-token: write
+
+jobs:
+  build-and-publish:
+    name: Build and publish chart
+    runs-on: ubuntu-latest
+    # Cancel superseded builds for the same PR.
+    concurrency:
+      group: pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Lint chart
+        run: helm lint .
+
+      - name: Render manifests (defaults)
+        run: helm template test .
+
+      - name: Render manifests (Gateway + HTTPRoute)
+        run: helm template test . --set httpRoute.enabled=true
+
+      - name: Render manifests (Java + runtime config + multi-port)
+        run: |
+          helm template test . \
+            --set type=java \
+            --set image.repository=registry.example.com/backend/java-app \
+            --set command[0]=java --set args[0]=-jar --set args[1]=/app/app.jar \
+            --set config.enabled=true --set config.files.app\\.yaml=profile:prod \
+            --set service.ports[0].name=api --set service.ports[0].port=8080 --set service.ports[0].containerPort=8080 \
+            --set service.ports[1].name=ui --set service.ports[1].port=3000 --set service.ports[1].containerPort=3000 \
+            --set readinessProbe.httpGet.path=/actuator/health --set readinessProbe.httpGet.port=api
+
+      - name: Set up kubeconform
+        uses: bmuschko/setup-kubeconform@v1.1.0
+        with:
+          kubeconform-version: '0.8.0'
+
+      - name: Validate rendered manifests
+        run: |
+          mkdir -p /tmp/rendered
+          helm template test . > /tmp/rendered/default.yaml
+          helm template test . --set httpRoute.enabled=true > /tmp/rendered/with-route.yaml
+          helm template test . \
+            --set type=java \
+            --set image.repository=registry.example.com/backend/java-app \
+            --set command[0]=java --set args[0]=-jar --set args[1]=/app/app.jar \
+            --set config.enabled=true --set config.files.app\\.yaml=profile:prod \
+            --set service.ports[0].name=api --set service.ports[0].port=8080 --set service.ports[0].containerPort=8080 \
+            --set service.ports[1].name=ui --set service.ports[1].port=3000 --set service.ports[1].containerPort=3000 \
+            --set readinessProbe.httpGet.path=/actuator/health --set readinessProbe.httpGet.port=api \
+            > /tmp/rendered/java-multiport.yaml
+          kubeconform -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/866b2653a5334db9aed20ad74701e20fd464471b/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            /tmp/rendered
+
+      - name: Package chart
+        run: |
+          mkdir -p dist
+          helm package . --destination dist/
+          echo "CHART_FILE=$(ls dist/*.tgz)" >> "$GITHUB_ENV"
+
+      - name: Compute chart tag
+        run: |
+          # exia-artifact-promoter's fixed convention: 1.0.{run}-pr.{pr}
+          # (semver), where run is this ci.yml workflow's run number. The
+          # promoter resolves exactly this tag in <repo>-ci after merge.
+          CHART_TAG="1.0.${{ github.run_number }}-pr.${{ github.event.pull_request.number }}"
+          echo "CHART_TAG=$CHART_TAG" >> "$GITHUB_ENV"
+
+      - name: Push chart to Nora
+        uses: zhaojunlucky/exia-nora-push-action/helm@v1.3.0
+        with:
+          chart: ${{ env.CHART_FILE }}
+          image: nora.exia.app/exia-backend-app-ci:${{ env.CHART_TAG }}
