@@ -9,7 +9,7 @@ The chart renders the usual workload resources (Deployment, Service, ServiceAcco
 | Resource | Requirement |
 | --- | --- |
 | Helm | 3.x |
-| Kubernetes | 1.19+ |
+| Kubernetes | 1.36+ |
 | Gateway API | Gateway resources + a controller (e.g. Kong Ingress Controller) — only if `gateway.enabled` / `httpRoute.enabled` |
 | Kong Ingress Controller | A `GatewayClass` matching `gateway.gatewayClassName` (default `kong-us`) |
 
